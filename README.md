@@ -15,12 +15,6 @@ Open **http://localhost:3000**. Initial startup takes ~1 minute while MySQL init
 * **Stop:** `Ctrl+C` then `docker compose down`
 * **Reset data:** `docker compose down -v`
 
-### Local Setup (Without Docker)
-1. Start a local MySQL 8 instance and create a database named `indexpilot`.
-2. Install dependencies and run the server:
-```bash
-npm install
-DB_HOST=localhost DB_USER=root DB_PASSWORD=yourpass npm start
 ```
 
 ## Workflow & RL Design
@@ -29,16 +23,6 @@ DB_HOST=localhost DB_USER=root DB_PASSWORD=yourpass npm start
 2. **Explore & Learn:** Each episode runs 6 steps starting from zero candidate indexes. The agent toggles among 7 candidate indexes (128 possible states) using an epsilon-greedy policy (decaying linearly to `0.05`).
 3. **Reward Function:** Evaluates `EXPLAIN FORMAT=JSON` plan costs across 5 target queries while applying a `0.01` penalty per active index (`cost / baseline_cost + 0.01 * index_count`) so the agent drops redundant indexes.
 4. **Auto-Benchmark:** Once training finishes, IndexPilot automatically runs each workload query 5 times with and without the chosen indexes to display real latency improvements.
-
-## API Reference
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/config` | Fetch candidate indexes and workload queries |
-| `POST` | `/api/runs` | Launch a new training run |
-| `GET` | `/api/runs` | List the 20 most recent runs |
-| `GET` | `/api/runs/:id` | Retrieve episode history and metrics for a run |
-| `POST` | `/api/runs/:id/benchmark` | Measure real query latency before and after indexing |
 
 ## Project Layout
 
