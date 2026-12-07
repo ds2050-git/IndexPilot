@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IndexPilot</title>
+<style>
+:root{--bg:#f3f5f9;--panel:#fff;--ink:#14202f;--mute:#657386;--line:#dde3ec;--brand:#1f4fd8;--soft:#e7edfc;--good:#0d8a5e;--warn:#c9730c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Inter,system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:26px 32px}
+header h1{margin:0;font-size:26px;letter-spacing:-.3px}
+header p{margin:4px 0 0;color:#aebbd0;max-width:70ch}
+main{display:grid;grid-template-columns:300px 1fr;gap:20px;padding:24px 32px;max-width:1280px;margin:0 auto}
+section,aside{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+h2{margin:0 0 14px;font-size:16px}
+label{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;font:inherit}
+input:focus,button:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;padding:10px 14px;cursor:pointer;background:var(--brand);color:#fff;width:100%;margin-top:18px}
+button:disabled{background:#aab6cf;cursor:not-allowed}
+button.alt{background:var(--soft);color:var(--brand);width:auto;margin:0}
+.col{display:flex;flex-direction:column;gap:20px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.stat{border-left:3px solid var(--brand);padding:2px 12px}
+.stat b{display:block;font-size:22px}
+.stat span{font-size:13px;color:var(--mute)}
+.bar{height:8px;background:var(--soft);border-radius:4px;overflow:hidden;margin:14px 0 0}
+.bar i{display:block;height:100%;background:var(--brand);width:0;transition:width .4s}
+canvas{width:100%;height:240px;display:block}
+.tag{display:inline-block;background:var(--soft);color:var(--brand);border-radius:4px;padding:2px 8px;margin:0 6px 6px 0;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600}
+tr.pick{cursor:pointer}
+tr.pick:hover{background:var(--soft)}
+.q{margin:14px 0}
+.q small{display:block;color:var(--mute);font-family:Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;gap:10px;font-size:13px}
+.row span{width:70px;color:var(--mute)}
+.row div{height:10px;border-radius:3px;min-width:2px}
+.row em{font-style:normal;font-weight:600}
+.err{color:#b3261e;font-size:13px;margin-top:10px}
+@media(max-width:860px){main{grid-template-columns:1fr;padding:16px}.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header>
+<h1>IndexPilot</h1>
+<p>A Q-learning agent that learns which MySQL indexes to build for a query workload, balancing faster reads against the cost of maintaining more indexes.</p>
+</header>
+<main>
+<aside>
+<h2>Training settings</h2>
+<label for="episodes">Episodes</label><input id="episodes" type="number" value="60" min="5" max="500">
+<label for="alpha">Learning rate</label><input id="alpha" type="number" value="0.3" step="0.05" min="0.01" max="1">
+<label for="gamma">Discount factor</label><input id="gamma" type="number" value="0.9" step="0.05" min="0" max="1">
+<label for="epsilon">Starting exploration</label><input id="epsilon" type="number" value="0.8" step="0.05" min="0" max="1">
+<button id="start">Start training</button>
+<div class="err" id="err"></div>
+<h2 style="margin-top:26px">Recent runs</h2>
+<table><tbody id="runs"></tbody></table>
+</aside>
+<div class="col">
+<section>
+<h2 id="title">Run overview</h2>
+<div class="stats">
+<div class="stat"><b id="s1">-</b><span>Baseline plan cost</span></div>
+<div class="stat"><b id="s2">-</b><span>Best plan cost</span></div>
+<div class="stat"><b id="s3">-</b><span>Cost reduction</span></div>
+<div class="stat"><b id="s4">-</b><span>Status</span></div>
+</div>
+<div class="bar"><i id="prog"></i></div>
+</section>
+<section>
+<h2>Reward per episode</h2>
+<canvas id="chart"></canvas>
+</section>
+<section>
+<h2>Indexes chosen by the agent</h2>
+<div id="idx"><span style="color:var(--mute)">Train an agent to see its choices.</span></div>
+<div style="margin-top:14px"><button class="alt" id="bench" disabled>Measure real query time</button></div>
+</section>
+<section>
+<h2>Query time without and with the learned indexes</h2>
+<div id="bm"><span style="color:var(--mute)">Run the measurement after a training run finishes.</span></div>
+</section>
+</div>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+let cfg=null,cur=null,timer=null,last=null
+
+const api=async(u,o)=>{
+  const r=await fetch(u,o)
+  const j=await r.json()
+  if(!r.ok)throw new Error(j.error||"Request failed")
+  return j
+}
+
+const picked=m=>cfg.candidates.filter((c,i)=>(m>>i)&1)
+
+function draw(eps){
+  const c=$("#chart"),d=devicePixelRatio||1
+  c.width=c.clientWidth*d
+  c.height=c.clientHeight*d
+  const g=c.getContext("2d")
+  g.scale(d,d)
+  const w=c.clientWidth,h=c.clientHeight,pad=34
+  g.clearRect(0,0,w,h)
+  if(!eps.length)return
+  const v=eps.map(e=>e.total_reward)
+  const ma=v.map((x,i)=>{const s=v.slice(Math.max(0,i-7),i+1);return s.reduce((a,b)=>a+b,0)/s.length})
+  const lo=Math.min(0,...v),hi=Math.max(0.01,...v)
+  const X=i=>pad+(w-pad-10)*(eps.length>1?i/(eps.length-1):0)
+  const Y=y=>h-22-(h-34)*(y-lo)/(hi-lo)
+  g.strokeStyle="#dde3ec"
+  g.fillStyle="#657386"
+  g.font="11px Segoe UI,sans-serif"
+  for(let k=0;k<=4;k++){
+    const y=lo+(hi-lo)*k/4
+    g.beginPath();g.moveTo(pad,Y(y));g.lineTo(w-10,Y(y));g.stroke()
+    g.fillText(y.toFixed(2),2,Y(y)+4)
+  }
+  const line=(arr,col,wd)=>{
+    g.beginPath();g.strokeStyle=col;g.lineWidth=wd
+    arr.forEach((y,i)=>i?g.lineTo(X(i),Y(y)):g.moveTo(X(i),Y(y)))
+    g.stroke()
+  }
+  line(v,"#b9c7ee",1)
+  line(ma,"#1f4fd8",2.5)
+  g.fillText("episode "+eps.length,w-80,h-6)
+}
+
+function show(data){
+  const r=data.run
+  last=data
+  $("#title").textContent="Run "+r.id+" ("+r.episodes+" episodes)"
+  $("#s1").textContent=r.baseline_cost?r.baseline_cost.toFixed(1):"-"
+  $("#s2").textContent=r.best_cost?r.best_cost.toFixed(1):"-"
+  $("#s3").textContent=r.best_cost?Math.round(100*(1-r.best_cost/r.baseline_cost))+"%":"-"
+  $("#s4").textContent=r.status
+  $("#prog").style.width=(100*data.episodes.length/r.episodes)+"%"
+  $("#bench").disabled=r.status!=="done"
+  draw(data.episodes)
+  if(r.status==="done"){
+    const p=picked(r.best_mask)
+    $("#idx").innerHTML=p.length?p.map(x=>'<span class="tag">'+x+"</span>").join(""):"The agent kept the table without extra indexes."
+  }
+}
+
+async function poll(){
+  clearTimeout(timer)
+  if(!cur)return
+  try{
+    const d=await api("/api/runs/"+cur)
+    show(d)
+    if(d.run.status==="running")timer=setTimeout(poll,1500)
+    else history()
+  }catch(e){$("#err").textContent=e.message}
+}
+
+async function history(){
+  const rs=await api("/api/runs")
+  $("#runs").innerHTML=rs.map(r=>'<tr class="pick" data-id="'+r.id+'"><td>#'+r.id+"</td><td>"+r.episodes+" ep</td><td>"+r.status+"</td></tr>").join("")||'<tr><td style="color:var(--mute)">No runs yet</td></tr>'
+}
+
+$("#runs").onclick=e=>{
+  const t=e.target.closest("tr[data-id]")
+  if(t){cur=t.dataset.id;$("#bm").textContent="";poll()}
+}
+
+$("#start").onclick=async()=>{
+  $("#err").textContent=""
+  try{
+    const body={episodes:+$("#episodes").value,alpha:+$("#alpha").value,gamma:+$("#gamma").value,epsilon:+$("#epsilon").value}
+    const r=await api("/api/runs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    cur=r.id
+    $("#idx").textContent="Training in progress. The first episodes are slower while indexes are built."
+    $("#bm").textContent=""
+    poll()
+    history()
+  }catch(e){$("#err").textContent=e.message}
+}
+
+$("#bench").onclick=async()=>{
+  $("#err").textContent=""
+  $("#bench").disabled=true
+  $("#bm").textContent="Measuring each query five times without and with the indexes..."
+  try{
+    const r=await api("/api/runs/"+cur+"/benchmark",{method:"POST"})
+    const mx=Math.max(...r.before,...r.after)
+    $("#bm").innerHTML=cfg.workload.map((q,i)=>'<div class="q"><small>'+q+'</small><div class="row"><span>Without</span><div style="width:'+(r.before[i]/mx*60)+'%;background:var(--warn)"></div><em>'+r.before[i]+' ms</em></div><div class="row"><span>With</span><div style="width:'+(r.after[i]/mx*60)+'%;background:var(--good)"></div><em>'+r.after[i]+" ms</em></div></div>").join("")
+  }catch(e){$("#err").textContent=e.message;$("#bm").textContent=""}
+  $("#bench").disabled=false
+}
+
+addEventListener("resize",()=>last&&draw(last.episodes))
+
+api("/api/config").then(c=>{cfg=c;history()})
+</script>
+</body>
+</html>
