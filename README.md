@@ -1,74 +1,53 @@
 # IndexPilot
 
-IndexPilot is a reinforcement learning web app that learns which indexes to create on a MySQL table. A Q-learning agent experiments on a real 150,000 row `orders` table, receives rewards based on the query optimizer's plan cost, and settles on a small set of indexes that speeds up a fixed workload. You can then measure the real query times without and with the learned indexes.
+IndexPilot is an automated database tuning web app that uses a tabular Q-learning agent to find optimal indexes for a live MySQL 8 workload. Instead of manually guessing which columns to index, the agent explores index combinations across a 150,000-row `orders` table—balancing query plan cost reductions against index maintenance overhead—and automatically benchmarks real execution latency once training completes.
 
-Stack: Node.js, Express, MySQL 8, Docker Compose, and a single page vanilla JavaScript frontend.
+**Tech Stack:** Node.js, Express, MySQL 8, Docker Compose, Vanilla JS & HTML5 Canvas.
 
-## Run it
+## Quick Start
 
-Requirements: Docker Desktop (or Docker Engine with the compose plugin).
-
-```
+### Using Docker (Recommended)
+```bash
 docker compose up --build
 ```
+Open **http://localhost:3000**. Initial startup takes ~1 minute while MySQL initializes and seeds 150k rows (subsequent starts are instant via persistent volumes).
 
-Open http://localhost:3000. The first start takes about a minute because MySQL initialises and the app seeds 150,000 orders. Later starts are fast because data lives in a Docker volume.
+* **Stop:** `Ctrl+C` then `docker compose down`
+* **Reset data:** `docker compose down -v`
 
-To stop: `Ctrl+C`, then `docker compose down`. To wipe the data as well: `docker compose down -v`.
-
-Running without Docker: start a MySQL 8 server, create a database named `indexpilot`, then run `npm install` and `DB_HOST=localhost DB_USER=root DB_PASSWORD=yourpass npm start`.
-
-## How to use it
-
-1. Keep the default settings and click Start training.
-2. Watch the reward chart climb as the agent stops making bad moves. The first episodes are slower because each new index combination has to be built once.
-3. When the run finishes, see the indexes the agent chose and the drop in plan cost.
-4. Click Measure real query time to compare actual latency for the 5 workload queries with no indexes against the learned indexes.
-
-## How the reinforcement learning works
-
-| Part | Definition |
-| --- | --- |
-| State | A bitmask of which of the 7 candidate indexes currently exist (128 states) |
-| Actions | Toggle one candidate index (create it if absent, drop it if present) or do nothing, 8 actions in total |
-| Episode | 6 steps starting from a table with no candidate indexes |
-| Cost | Sum of `EXPLAIN FORMAT=JSON` query costs for the 5 workload queries |
-| Score | `cost / baseline cost + 0.01 * number of indexes` (lower is better) |
-| Reward | `score(previous state) - score(new state)` |
-| Policy | Epsilon-greedy, exploration decays linearly to 0.05 |
-| Update | `Q(s,a) = Q(s,a) + alpha * (r + gamma * max Q(s',a') - Q(s,a))` |
-
-The index penalty is what teaches the agent that indexes are not free: every extra index slows inserts and uses storage, so it only keeps an index if the read savings justify it. Plan costs are cached per state, so each index combination is built and costed only once.
-
-## API
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/config` | Candidate indexes and workload queries |
-| POST | `/api/runs` | Start a run with `episodes`, `alpha`, `gamma`, `epsilon` |
-| GET | `/api/runs` | Last 20 runs |
-| GET | `/api/runs/:id` | Run details and per-episode results |
-| POST | `/api/runs/:id/benchmark` | Time the workload with and without the learned indexes |
-
-Runs, episodes, and results are stored in MySQL tables `runs` and `episodes`. Only one run or benchmark can execute at a time.
-
-## Project structure
-
-```
-src/server.js   Express app and REST API
-src/agent.js    Environment, Q-learning loop, benchmark
-src/db.js       Connection pool, schema creation, data seeding
-public/         Single page frontend
-Dockerfile
-docker-compose.yml
+### Local Setup (Without Docker)
+1. Start a local MySQL 8 instance and create a database named `indexpilot`.
+2. Install dependencies and run the server:
+```bash
+npm install
+DB_HOST=localhost DB_USER=root DB_PASSWORD=yourpass npm start
 ```
 
-## Limitations
+## Workflow & RL Design
 
-- The workload is fixed and small (5 queries, 7 candidate indexes). Real systems need workload capture and a much larger action space.
-- Plan cost is an estimate and can differ from real latency, which is why the benchmark button exists.
-- Tabular Q-learning works here because there are only 128 states. A larger problem would need function approximation.
+1. **Configure & Train:** Adjust hyperparameters (`episodes`, `alpha`, `gamma`, `epsilon`) and click **Start training**.
+2. **Explore & Learn:** Each episode runs 6 steps starting from zero candidate indexes. The agent toggles among 7 candidate indexes (128 possible states) using an epsilon-greedy policy (decaying linearly to `0.05`).
+3. **Reward Function:** Evaluates `EXPLAIN FORMAT=JSON` plan costs across 5 target queries while applying a `0.01` penalty per active index (`cost / baseline_cost + 0.01 * index_count`) so the agent drops redundant indexes.
+4. **Auto-Benchmark:** Once training finishes, IndexPilot automatically runs each workload query 5 times with and without the chosen indexes to display real latency improvements.
 
-## Ideas to extend it
+## API Reference
 
-Add custom workloads, replace plan cost with measured latency in the reward, add a write-heavy workload to show the index penalty at work, or add a second agent that manages a query result cache.
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/config` | Fetch candidate indexes and workload queries |
+| `POST` | `/api/runs` | Launch a new training run |
+| `GET` | `/api/runs` | List the 20 most recent runs |
+| `GET` | `/api/runs/:id` | Retrieve episode history and metrics for a run |
+| `POST` | `/api/runs/:id/benchmark` | Measure real query latency before and after indexing |
+
+## Project Layout
+
+```text
+├── src/
+│   ├── server.js        # Express server & REST endpoints
+│   ├── agent.js         # Q-learning environment, training loop & benchmarker
+│   └── db.js            # MySQL connection pool, schema & 150k row seeder
+├── public/              # Single-page dashboard UI
+├── Dockerfile
+└── docker-compose.yml
+```
