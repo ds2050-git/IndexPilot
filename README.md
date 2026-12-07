@@ -19,10 +19,12 @@ Open **http://localhost:3000**. Initial startup takes ~1 minute while MySQL init
 
 ## Workflow & RL Design
 
-1. **Configure & Train:** Adjust hyperparameters (`episodes`, `alpha`, `gamma`, `epsilon`) and click **Start training**.
-2. **Explore & Learn:** Each episode runs 6 steps starting from zero candidate indexes. The agent toggles among 7 candidate indexes (128 possible states) using an epsilon-greedy policy (decaying linearly to `0.05`).
-3. **Reward Function:** Evaluates `EXPLAIN FORMAT=JSON` plan costs across 5 target queries while applying a `0.01` penalty per active index (`cost / baseline_cost + 0.01 * index_count`) so the agent drops redundant indexes.
-4. **Auto-Benchmark:** Once training finishes, IndexPilot automatically runs each workload query 5 times with and without the chosen indexes to display real latency improvements.
+1. Configure & Train: Adjust hyperparameters (`episodes`, `alpha`, `gamma`, `epsilon`) and click **Start training**.
+2. Explore & Learn: Each episode runs 6 steps starting from zero candidate indexes. The agent toggles among 7 candidate indexes (128 possible states) using an epsilon-greedy policy (decaying linearly to `0.05`).
+3. Reward Function: Evaluates `EXPLAIN FORMAT=JSON` plan costs across 5 target queries while applying a `0.01` penalty per active index (`cost / baseline_cost + 0.01 * index_count`) so the agent drops redundant indexes.
+4. Auto-Benchmark: Once training finishes, IndexPilot automatically runs each workload query 5 times with and without the chosen indexes to display real latency improvements.
+
+```
 
 ## Project Layout
 
