@@ -2,14 +2,14 @@ services:
   db:
     image: mysql:8.0
     environment:
-      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: indexpilot
     ports:
       - "3307:3306"
     volumes:
       - dbdata:/var/lib/mysql
     healthcheck:
-      test: ["CMD","mysqladmin","ping","-h","localhost","-prootpass"]
+      test: ["CMD","mysqladmin","ping","-h","localhost","-proot"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -20,7 +20,7 @@ services:
     environment:
       DB_HOST: db
       DB_USER: root
-      DB_PASSWORD: rootpass
+      DB_PASSWORD: root
       DB_NAME: indexpilot
     depends_on:
       db:
